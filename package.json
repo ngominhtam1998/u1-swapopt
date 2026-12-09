@@ -1,0 +1,30 @@
+{
+  "name": "u1-swapopt",
+  "version": "1.0.0",
+  "description": "Multi-Toolhead Thermal & Toolchange G-Code Optimizer for Snapmaker U1 (Zero-Install Web Studio + Node/Python OrcaSlicer Post-Processor)",
+  "type": "module",
+  "license": "MIT",
+  "bin": {
+    "u1-swapopt": "./bin/u1-swapopt.mjs"
+  },
+  "scripts": {
+    "generate:fixtures": "node fixtures/generate_fixtures.mjs",
+    "test": "node tests/test_engine.mjs",
+    "bench": "node bin/u1-swapopt.mjs --benchmark fixtures",
+    "verify:ui": "node tests/test_ui_playwright.mjs"
+  },
+  "keywords": [
+    "snapmaker",
+    "snapmaker-u1",
+    "toolchanger",
+    "orcaslicer",
+    "gcode",
+    "3mf",
+    "klipper",
+    "3d-printing",
+    "post-processing"
+  ],
+  "engines": {
+    "node": ">=20.0.0"
+  }
+}

@@ -1,0 +1,359 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>U1 SwapOpt — Snapmaker U1 Multi-Toolhead Thermal &amp; Toolchange G-Code Optimizer</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230284c7'/%3E%3Ctext x='16' y='21' text-anchor='middle' font-family='monospace' font-weight='bold' font-size='15' fill='%23ffffff'%3EU1%3C/text%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-mark">U1</div>
+      <div>
+        <h1>
+          U1 SwapOpt
+          <span class="badge">v1.0.0 · MIT</span>
+          <span class="badge badge-amber">Snapmaker U1 4-Toolhead</span>
+        </h1>
+        <div class="brand-sub">DP Tool-Order Optimizer · Kinematics Lookahead Preheat · Dead-Idle Heater Shutdown · 4! Dock Slot Planner</div>
+      </div>
+    </div>
+    <div class="top-actions">
+      <span class="privacy-pill">100% Client-Side · Zero Uploads</span>
+      <a class="btn" href="https://github.com/ngominhtam1998/u1-swapopt" target="_blank" rel="noopener">GitHub &amp; Python CLI</a>
+    </div>
+  </header>
+
+  <main class="shell">
+    <div id="statusBanner" class="status-banner"></div>
+
+    <!-- Ingest Bar -->
+    <section class="ingest-bar">
+      <div id="dropzone" class="dropzone" tabindex="0" role="button" aria-label="Upload Snapmaker U1 G-code or 3MF file">
+        <div>
+          <div class="dropzone-title">Drop Snapmaker U1 <code>.gcode</code> or sliced <code>.3mf</code></div>
+          <div class="dropzone-sub" id="activeFileLabel">Or click to browse · parsed locally in browser</div>
+        </div>
+        <span class="btn">Browse</span>
+        <input id="fileInput" type="file" accept=".gcode,.gco,.g,.3mf" hidden />
+      </div>
+
+      <div class="samples-card">
+        <div class="samples-label">Instant 1-Click Official U1 Benchmarks (Zero Printer Needed)</div>
+        <div class="sample-pills" id="samplePills">
+          <button class="sample-btn active" data-sample="bench_4color_figurine.gcode">4-Color Figurine (32L)</button>
+          <button class="sample-btn" data-sample="bench_pla_petg_support.gcode">PLA + PETG + PVA Support (36L)</button>
+          <button class="sample-btn" data-sample="bench_mixed_nozzle_04_06.gcode">Mixed Nozzle 0.4+0.6 (20L)</button>
+          <button class="sample-btn" data-sample="bench_2tool_prime_tower.gcode">2-Tool Prime Tower (18L)</button>
+          <button class="sample-btn" data-sample="bench_hazard_preflight.gcode">Preflight Hazard Audit (PLA+ABS)</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- KPI Savings Strip -->
+    <section class="kpi-grid" aria-label="Optimization summary metrics">
+      <div class="kpi-card">
+        <div class="kpi-label">Print Time Saved</div>
+        <div class="kpi-val accent" id="kpiTimeSaved">--</div>
+        <div class="kpi-sub" id="kpiTimeSub">Loading...</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">Toolchanges</div>
+        <div class="kpi-val emerald" id="kpiSwaps">--</div>
+        <div class="kpi-sub" id="kpiSwapsSub">--</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">M109 Thermal Stalls</div>
+        <div class="kpi-val accent" id="kpiM109">--</div>
+        <div class="kpi-sub" id="kpiM109Sub">--</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">Dead-Idle Bake</div>
+        <div class="kpi-val amber" id="kpiDeadIdle">--</div>
+        <div class="kpi-sub" id="kpiDeadIdleSub">--</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">Dock Travel (4! Plan)</div>
+        <div class="kpi-val" id="kpiDock">--</div>
+        <div class="kpi-sub" id="kpiDockSub">--</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">Fail-Closed Guard</div>
+        <div class="kpi-val emerald" id="kpiVerify">--</div>
+        <div class="kpi-sub" id="kpiVerifySub">--</div>
+      </div>
+    </section>
+
+    <!-- Main Workspace -->
+    <section class="workspace">
+      <!-- Left Controls -->
+      <aside class="panel">
+        <div class="panel-title">
+          <span>5-Pass Optimizer Controls</span>
+          <span class="badge" id="passCountBadge">5 Active</span>
+        </div>
+
+        <div class="ctrl-group">
+          <div class="field-row">
+            <label for="optReorderMode">
+              <span>Pass 1 · DP Tool-Order Mode</span>
+            </label>
+            <select id="optReorderMode">
+              <option value="safe" selected>Safe (Locks Layer 0, Tower &amp; Support)</option>
+              <option value="aggressive">Aggressive (Include Self-Contained Towers)</option>
+              <option value="off">Off (Preserve Original Order)</option>
+            </select>
+          </div>
+
+          <label class="toggle-row">
+            <div>
+              <strong>Pass 2 · Apply 4! Dock Slot Remap</strong>
+              <span>Rewrite T0–T3 to optimal physical docks (nozzle-class safe)</span>
+            </div>
+            <input type="checkbox" id="optSlotRemap" />
+          </label>
+
+          <label class="toggle-row">
+            <div>
+              <strong>Pass 3 · Prune Unused Startup Cal</strong>
+              <span>Skip SM_PRINT_AUTO_FEED &amp; FLOW_CALIBRATE on unused heads</span>
+            </div>
+            <input type="checkbox" id="optPruneStartup" checked />
+          </label>
+
+          <label class="toggle-row">
+            <div>
+              <strong>Pass 4 · Last-Use Heater Shutdown</strong>
+              <span>Emit M104 S0 T&lt;n&gt; A0 immediately after final use (#42246)</span>
+            </div>
+            <input type="checkbox" id="optShutdown" checked />
+          </label>
+
+          <label class="toggle-row">
+            <div>
+              <strong>Pass 5a · Lookahead M104 Preheat</strong>
+              <span>Kinematics-timed preheat keeping M109 as 0s fail-safe</span>
+            </div>
+            <input type="checkbox" id="optPreheat" checked />
+          </label>
+
+          <label class="toggle-row">
+            <div>
+              <strong>Pass 5b · Long-Gap Deep Sleep</strong>
+              <span>Cool idle toolheads to 0°C during long multi-layer gaps</span>
+            </div>
+            <input type="checkbox" id="optDeepSleep" checked />
+          </label>
+        </div>
+
+        <div class="ctrl-group">
+          <div class="panel-title"><span>U1 Thermal &amp; PSU Physics</span></div>
+          <div class="field-row">
+            <label for="optHeatRate"><span>Hotend Heat Rate</span><output id="valHeatRate">3.2 °C/s</output></label>
+            <input type="range" id="optHeatRate" min="1.5" max="6.0" step="0.1" value="3.2" />
+          </div>
+          <div class="field-row">
+            <label for="optSleepThreshold"><span>Deep Sleep Gap Threshold</span><output id="valSleepThreshold">180 s</output></label>
+            <input type="range" id="optSleepThreshold" min="60" max="600" step="30" value="180" />
+          </div>
+          <div class="field-row">
+            <label for="optMaxHeaters"><span>PSU Max Concurrent Ramping</span><output id="valMaxHeaters">2 heads</output></label>
+            <input type="range" id="optMaxHeaters" min="1" max="4" step="1" value="2" />
+          </div>
+        </div>
+
+        <div class="export-stack">
+          <button id="btnDownloadGcode" class="btn btn-primary">Download Optimized .gcode</button>
+          <button id="btnDownloadReport" class="btn">Download JSON Audit Report</button>
+          <button id="btnCopyOrca" class="btn">Copy OrcaSlicer Hook Command</button>
+        </div>
+      </aside>
+
+      <!-- Right Tabbed Inspector -->
+      <div class="main-area">
+        <nav class="tabs" role="tablist">
+          <button class="tab-btn active" data-tab="tab-layers" role="tab">1. Layers &amp; Docks</button>
+          <button class="tab-btn" data-tab="tab-thermal" role="tab">2. Thermal Timeline</button>
+          <button class="tab-btn" data-tab="tab-slots" role="tab">3. 4! Slot Planner</button>
+          <button class="tab-btn" data-tab="tab-verify" role="tab">4. Preflight &amp; Verifier</button>
+          <button class="tab-btn" data-tab="tab-diff" role="tab">5. G-Code Diff &amp; CLI</button>
+        </nav>
+
+        <!-- TAB 1: Layer & Dock Visualizer -->
+        <section id="tab-layers" class="tab-pane active">
+          <div class="vis-layout">
+            <div class="canvas-frame">
+              <canvas id="bedCanvas" width="540" height="580"></canvas>
+              <div class="scrubber-bar">
+                <button id="btnPlayLayers" class="btn" style="padding:5px 10px;">Play</button>
+                <input id="layerSlider" type="range" min="0" max="0" value="0" />
+                <span class="badge" id="layerReadout">Layer 0 / 0</span>
+                <label style="display:flex;align-items:center;gap:5px;font-size:12px;color:var(--text-muted);cursor:pointer;">
+                  <input type="checkbox" id="chkShowOptimizedOrder" checked />
+                  Show Optimized Order
+                </label>
+              </div>
+            </div>
+
+            <div style="display:flex;flex-direction:column;gap:12px;">
+              <div class="meta-box">
+                <div class="panel-title">
+                  <span>Active Layer Inspector</span>
+                  <span class="badge" id="layerSafetyBadge">--</span>
+                </div>
+                <div class="order-row">
+                  <span style="color:var(--text-muted);width:76px;">Baseline:</span>
+                  <div id="layerOrderBefore" class="order-row"></div>
+                </div>
+                <div class="order-row">
+                  <span style="color:var(--text-muted);width:76px;">Optimized:</span>
+                  <div id="layerOrderAfter" class="order-row"></div>
+                </div>
+                <div id="layerMetaSummary" style="font-size:12px;color:var(--text-muted);"></div>
+              </div>
+
+              <div class="meta-box">
+                <div class="panel-title"><span>Per-Toolhead Summary (T0–T3)</span></div>
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Tool</th>
+                      <th>Material / Nozzle</th>
+                      <th>Print / Idle</th>
+                      <th>Active Layers</th>
+                      <th>Extrusion</th>
+                    </tr>
+                  </thead>
+                  <tbody id="toolSummaryBody"></tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- TAB 2: Thermal Timeline -->
+        <section id="tab-thermal" class="tab-pane">
+          <div class="chart-grid">
+            <div class="canvas-frame">
+              <div class="panel-title" style="padding:2px 4px;">
+                <span>Baseline (Stock Snapmaker Orca)</span>
+                <span class="badge badge-amber" id="baseThermalBadge">--</span>
+              </div>
+              <canvas id="thermalBaseCanvas" width="560" height="290"></canvas>
+            </div>
+            <div class="canvas-frame">
+              <div class="panel-title" style="padding:2px 4px;">
+                <span>Optimized (U1 SwapOpt Lookahead + Shutdown)</span>
+                <span class="badge badge-pass" id="optThermalBadge">--</span>
+              </div>
+              <canvas id="thermalOptCanvas" width="560" height="290"></canvas>
+            </div>
+          </div>
+
+          <div class="meta-box">
+            <div class="panel-title"><span>Thermal Events Log (Early Shutdowns, Deep Sleeps &amp; Lookahead Preheats)</span></div>
+            <div style="max-height:240px;overflow:auto;">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Event Type</th>
+                    <th>Tool</th>
+                    <th>Timing / Lead</th>
+                    <th>Impact</th>
+                  </tr>
+                </thead>
+                <tbody id="thermalEventsBody"></tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <!-- TAB 3: 4! Dock Slot Planner -->
+        <section id="tab-slots" class="tab-pane">
+          <div class="meta-box">
+            <div class="panel-title">
+              <span>Exhaustive Nozzle-Class-Preserving 4! Dock-Geometry Assignment</span>
+              <span class="badge" id="slotPermBadge">--</span>
+            </div>
+            <p id="slotExplain" style="font-size:12.5px;color:var(--text-muted);"></p>
+            <div class="dock-grid" id="dockCards"></div>
+          </div>
+
+          <div class="meta-box">
+            <div class="panel-title"><span>Physical Spool Loading Checklist</span></div>
+            <table>
+              <thead>
+                <tr>
+                  <th>Original Slicer Tool</th>
+                  <th>Optimal U1 Physical Slot</th>
+                  <th>Dock X Position</th>
+                  <th>Material</th>
+                  <th>Nozzle Class</th>
+                  <th>Status</th>
+                </tr>
+              </thead>
+              <tbody id="spoolChecklistBody"></tbody>
+            </table>
+          </div>
+        </section>
+
+        <!-- TAB 4: Preflight & Fail-Closed Verifier -->
+        <section id="tab-verify" class="tab-pane">
+          <div class="meta-box">
+            <div class="panel-title">
+              <span>Fail-Closed Optimization Invariants (8 Mandatory Checks)</span>
+              <span class="badge badge-pass" id="verifyTabBadge">--</span>
+            </div>
+            <div class="finding-list" id="invariantList"></div>
+          </div>
+
+          <div class="meta-box">
+            <div class="panel-title"><span>Per-Tool Extrusion Conservation Proof (ΔE)</span></div>
+            <table>
+              <thead>
+                <tr>
+                  <th>Original Tool</th>
+                  <th>Mapped Slot</th>
+                  <th>Baseline ΣE (mm)</th>
+                  <th>Optimized ΣE (mm)</th>
+                  <th>|ΔE| (mm)</th>
+                </tr>
+              </thead>
+              <tbody id="conservationBody"></tbody>
+            </table>
+          </div>
+
+          <div class="meta-box">
+            <div class="panel-title"><span>Snapmaker U1 Multi-Material &amp; Hardware Preflight Audit</span></div>
+            <div class="finding-list" id="preflightList"></div>
+          </div>
+        </section>
+
+        <!-- TAB 5: G-Code Diff & OrcaSlicer Setup -->
+        <section id="tab-diff" class="tab-pane">
+          <div class="meta-box">
+            <div class="panel-title">
+              <span>Annotated [U1-SwapOpt] G-Code Transformations</span>
+              <span class="badge" id="diffCountBadge">0 edits</span>
+            </div>
+            <div id="diffBox" class="diff-box"></div>
+          </div>
+
+          <div class="meta-box">
+            <div class="panel-title"><span>Snapmaker Orca / OrcaSlicer Automatic Post-Processing Setup</span></div>
+            <p style="font-size:12.5px;color:var(--text-muted);">
+              Open <strong>Snapmaker Orca → Process → Others → Post-processing Scripts</strong> and paste either the zero-dependency Python 3 hook or Node.js CLI hook below. Every sliced U1 file is automatically optimized and fail-closed verified before export:
+            </p>
+            <div class="code-snippet" id="orcaSnippet">python3 /path/to/u1-swapopt/python/u1_swapopt.py</div>
+            <div class="code-snippet">node /path/to/u1-swapopt/bin/u1-swapopt.mjs --in-place</div>
+          </div>
+        </section>
+      </div>
+    </section>
+  </main>
+
+  <script type="module" src="./app.js"></script>
+</body>
+</html>
